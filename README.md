@@ -35,6 +35,24 @@ The constants are the current ClickHouse defaults, read from source on 2026-12-0
 
 That is 7x the writes and 70x the entries kept. It matches the incident published in April 2026, where a 25.4 to 26.2 upgrade took a three-node cluster from stable to a Keeper with 1.1 million znodes and 2.8 second max latency, and the fix was `deduplicate_insert = backward_compatible_choice`, view dedup off, and the window back to 1,000.
 
+## The ceiling
+
+Fewer writes raise the rate one ensemble can carry. They do not remove the ceiling, because a Keeper commits on one leader. At a stated 5,000 writes per second, which sits between Altinity's August 2026 measurement of roughly 2,800 before the 26.6 dispatcher overhaul and about twice that after, the insert rate each shape can sustain is:
+
+| Shape | Writes per insert | Inserts per second, one ensemble |
+| --- | ---: | ---: |
+| One table, dedup on | 4 | 1,250 |
+| One table, six views | 28 | 178 |
+| Fifty-five tables | 220 | 22 |
+
+The 5,000 is an input in `fixtures/demand.json`, not a measurement of a cluster. Change it and the limits move with it.
+
+## A second ensemble
+
+Two ensembles commit on two leaders, so the budgets add, but only for work that can be separated. An insert that must stay ordered with another insert has to share an ensemble, so a workload is never split in half. Given replication at 4,200 writes per second, an S3Queue at 3,000, and Kafka at 1,600, one ensemble holds only the replication. The queue and the consumer offsets move together onto a second one, at 4,600 of its 5,000.
+
+`src/agent.py` is what produces that plan. It reads the demand and returns one of three answers: keep, split, or unplaceable. Unplaceable means a single workload already exceeds one leader, which no number of ensembles fixes. The agent does not connect to a Keeper and cannot apply the plan. Repointing metadata and cutting over can corrupt replication state if it lands wrong, so a person does that part.
+
 ## Run
 
 ```sh
@@ -42,8 +60,8 @@ python3 -m unittest discover -s tests
 python3 src/report.py
 ```
 
-No ClickHouse binary is needed. The model is arithmetic over the published defaults.
+No ClickHouse binary is needed. The model is arithmetic over the published defaults and the stated budget.
 
 ## What this does not do
 
-It does not measure a running Keeper. The four writes per destination are the replicated insert path (block number, part commit, log entry, dedup hash), not a trace of one server. It does not model merges, mutations, or fetches, which add their own Keeper writes on top. It does not size a Keeper node.
+It does not measure a running Keeper. The four writes per destination are the replicated insert path (block number, part commit, log entry, dedup hash), not a trace of one server. It does not model merges, mutations, or fetches, which add their own Keeper writes on top. The 5,000 writes per second is a stated budget, not a benchmark. The placement packs workloads; it does not move them.
