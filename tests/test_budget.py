@@ -6,28 +6,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import json
 import unittest
 
-from budget import (
-    WINDOW_NEW,
-    WINDOW_OLD,
-    compare,
-    destinations,
-    kept_entries,
-    writes_per_insert,
-)
+from budget import WINDOW_NEW, WINDOW_OLD, compare, destinations, kept_entries
 
 
 class BudgetTest(unittest.TestCase):
-    def test_one_table_has_four_writes(self):
-        self.assertEqual(writes_per_insert(1, 0, False), 4)
-
     def test_views_multiply_only_when_dedup_is_on(self):
         self.assertEqual(destinations(1, 6, False), 1)
         self.assertEqual(destinations(1, 6, True), 7)
-
-    def test_six_views_is_seven_times_the_cost(self):
-        off = writes_per_insert(1, 6, False)
-        on = writes_per_insert(1, 6, True)
-        self.assertEqual(on, off * 7)
 
     def test_window_change_is_ten_times(self):
         self.assertEqual(WINDOW_NEW, 10 * WINDOW_OLD)
@@ -37,27 +22,36 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(kept_entries(1, 6, False, WINDOW_NEW), WINDOW_NEW)
         self.assertEqual(kept_entries(1, 6, True, WINDOW_NEW), 7 * WINDOW_NEW)
 
-    def test_the_published_shape(self):
-        # One insert, six chained views: 1 destination becomes 7, and the
-        # window grows tenfold. That is the 70x the incident reported.
-        case = {"name": "six_views", "tables": 1, "views": 6, "inserts_per_second": 264}
-        result = compare(case)
-        self.assertEqual(result["before"]["writes_per_insert"], 4)
-        self.assertEqual(result["after"]["writes_per_insert"], 28)
-        self.assertEqual(result["ratio"]["writes_per_insert"], 7)
-        self.assertEqual(result["ratio"]["kept_entries"], 70)
+    def test_partitions_multiply_the_window(self):
+        # The cleanup thread counts the window per partition, so a table
+        # written across 30 partitions holds 30 windows at once.
+        one = kept_entries(1, 0, False, WINDOW_NEW, partitions=1)
+        thirty = kept_entries(1, 0, False, WINDOW_NEW, partitions=30)
+        self.assertEqual(thirty, 30 * one)
+        self.assertEqual(thirty, 300_000)
 
-    def test_three_nodes_scale_the_rate_not_the_entry_count(self):
-        one = compare({"name": "a", "tables": 1, "views": 6, "inserts_per_second": 264})
-        three = compare({"name": "b", "tables": 1, "views": 6, "inserts_per_second": 792})
-        self.assertEqual(three["after"]["writes_per_second"], 3 * one["after"]["writes_per_second"])
-        self.assertEqual(three["after"]["kept_entries"], one["after"]["kept_entries"])
+    def test_the_published_shape(self):
+        # One table, six chained views, one partition: 1 destination becomes
+        # 7 and the window grows tenfold. 70x entries, which is the incident.
+        case = {"name": "six_views", "tables": 1, "views": 6}
+        result = compare(case)
+        self.assertEqual(result["before"]["kept_entries"], 1_000)
+        self.assertEqual(result["after"]["kept_entries"], 70_000)
+        self.assertEqual(result["kept_ratio"], 70)
+
+    def test_partitions_apply_to_both_sides(self):
+        case = {"name": "daily", "tables": 1, "views": 6, "partitions": 30}
+        result = compare(case)
+        self.assertEqual(result["after"]["kept_entries"], 70_000 * 30)
+        self.assertEqual(result["kept_ratio"], 70)
 
     def test_rejects_bad_input(self):
         with self.assertRaises(ValueError):
             destinations(0, 0, False)
         with self.assertRaises(ValueError):
             kept_entries(1, 0, False, -1)
+        with self.assertRaises(ValueError):
+            kept_entries(1, 0, False, 1000, partitions=0)
 
     def test_fixture_matches_the_source(self):
         spec = json.loads(Path("fixtures/cases.json").read_text())

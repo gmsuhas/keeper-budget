@@ -1,9 +1,9 @@
 {
-  "budget_per_ensemble": 5000,
-  "budget_note": "A stated write budget for one Keeper leader, in writes per second. Altinity measured roughly 2,800 before the 26.6 dispatcher overhaul and about twice that after. This is a round number inside that range, not a measurement of your cluster.",
+  "entry_limit": 500000,
+  "limit_note": "A stated cap on dedup entries one Keeper ensemble holds before latency climbs. The April 2026 incident was unstable at 1.1 million znodes. This is a round number below that, not a measurement of your cluster.",
   "workloads": [
-    {"name": "replication", "writes_per_second": 4200, "note": "replicated inserts, the traffic that must keep its order"},
-    {"name": "s3queue", "writes_per_second": 3000, "note": "queue offsets and file tracking, safe to move off the replication ensemble"},
-    {"name": "kafka", "writes_per_second": 1600, "note": "consumer offsets, also safe to move"}
+    {"name": "replication", "kept_entries": 420000, "note": "dedup hashes for replicated inserts, which must stay with the table"},
+    {"name": "s3queue", "kept_entries": 300000, "note": "tracked files, safe to move to another ensemble"},
+    {"name": "kafka", "kept_entries": 160000, "note": "consumer offsets, also safe to move"}
   ]
 }

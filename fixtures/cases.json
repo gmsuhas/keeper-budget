@@ -7,9 +7,9 @@
   "mv_dedup_default": true,
   "mv_dedup_since": "26.2",
   "cases": [
-    {"name": "one_table", "tables": 1, "views": 0, "inserts_per_second": 1000, "note": "one replicated table, no views"},
-    {"name": "six_views", "tables": 1, "views": 6, "inserts_per_second": 264, "note": "one insert fans out to six chained materialized views"},
-    {"name": "fifty_five", "tables": 55, "views": 0, "inserts_per_second": 100, "note": "many replicated tables, no views"},
-    {"name": "three_nodes", "tables": 1, "views": 6, "inserts_per_second": 792, "note": "the six-view pipeline written from three nodes at once"}
+    {"name": "one_table", "tables": 1, "views": 0, "partitions": 1, "note": "one replicated table, one partition"},
+    {"name": "six_views", "tables": 1, "views": 6, "partitions": 1, "note": "one insert fans out to six chained materialized views"},
+    {"name": "fifty_five", "tables": 55, "views": 0, "partitions": 1, "note": "many replicated tables, one partition each"},
+    {"name": "daily", "tables": 1, "views": 6, "partitions": 30, "note": "the six-view pipeline written across 30 partitions"}
   ]
 }
