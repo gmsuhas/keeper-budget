@@ -25,7 +25,10 @@ from budget import kept_entries
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = os.environ.get("CLICKHOUSE", str(Path.home() / ".aki/aki_workspace/attribute-promotion/clickhouse"))
 WINDOW = 20
-CLEANUP_WAIT = 45
+# The cleanup thread waits cleanup_delay_period (30s) plus up to
+# cleanup_delay_period_random_add (10s) of jitter, and one pass has to finish.
+# 45s can lose that race. 90s covers the worst case with margin.
+CLEANUP_WAIT = 90
 VIEWS = [0, 1, 3]
 
 

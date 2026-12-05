@@ -55,7 +55,7 @@ Two ensembles commit on two leaders, so their caps add, but only for work that c
 | 1 | 40 | 140 | 40 |
 | 3 | 80 | 280 | 80 |
 
-The steady state matches the model: one window per destination. Before the cleanup thread ran, the count was one entry per insert, with nothing capping it. The overrun was gone by the time the script looked again, 45 seconds later. `results/measured.json` is that run, written by the script.
+The steady state matches the model: one window per destination. Before the cleanup thread ran, the count was one entry per insert, with nothing capping it. The overrun was gone by the time the script looked again, 45 seconds later. The script now waits 90, because the cleanup interval is 30 seconds plus up to 10 of jitter and 45 can lose that race. `results/measured.json` is that run, written by the script.
 
 ```sh
 python3 measure/run.py
