@@ -8,7 +8,7 @@ Keeper is a Raft log. Every write is appended on the leader and fsynced before i
 
 Each destination keeps one hash per inserted block, in one `deduplication_hashes` directory. A block is one insert statement, however many rows it carries, so a thousand rows sent together leave one hash. The cleanup thread lists that directory and drops the oldest entries past `replicated_deduplication_window`. The cap is flat: writing across more partitions does not raise it, it only changes which inserts are still remembered. A chained materialized view is another destination when dedup is on for views.
 
-The cap is applied late. Nothing removes a hash at insert time, so a burst holds one entry per block per destination with no ceiling at all until the cleanup thread runs. That thread is scheduled on `cleanup_delay_period`, 30 seconds by default. The window is the steady state, not the peak.
+The cap is applied late. Nothing removes a hash at insert time, so a burst holds one entry per block per destination with no ceiling at all until the cleanup thread runs. That thread waits `cleanup_delay_period` between passes, 30 seconds by default, plus up to 10 seconds of jitter, and it backs off toward `max_cleanup_delay_period` (300 seconds) when a pass removes little. The window is the steady state, not the peak, and the peak can outlive the window by minutes.
 
 ```text
 destinations = tables                       (view dedup off)
@@ -47,15 +47,15 @@ Two ensembles commit on two leaders, so their caps add, but only for work that c
 
 ## Measured
 
-`measure/run.py` starts one ClickHouse server with an embedded Keeper, inserts one block per statement, and counts the children of every `deduplication_hashes` directory. Run against ClickHouse 26.12.1.1077 on 2026-12-04, with the window set to 20 and 60 inserts past it:
+`measure/run.py` starts one ClickHouse server with an embedded Keeper, inserts one block per statement, and counts the children of every `deduplication_hashes` directory. Run against ClickHouse 26.12.1.1077 on 2026-12-04, with the window set to 20 and 70 inserts, each its own statement, sent over one connection so the burst finishes before the cleanup thread runs:
 
 | Views | Predicted | Held before cleanup | Held after cleanup |
 | --- | ---: | ---: | ---: |
-| 0 | 20 | 60 | 20 |
-| 1 | 40 | 120 | 40 |
-| 3 | 80 | 240 | 80 |
+| 0 | 20 | 70 | 20 |
+| 1 | 40 | 140 | 40 |
+| 3 | 80 | 280 | 80 |
 
-The steady state matches the model exactly: one window per destination. Before the cleanup thread ran, the count was one entry per insert, three times the window, with nothing capping it. The overrun lasted until cleanup caught up, about 30 seconds later. `results/measured.json` is that run.
+The steady state matches the model: one window per destination. Before the cleanup thread ran, the count was one entry per insert, with nothing capping it. The overrun was gone by the time the script looked again, 45 seconds later. `results/measured.json` is that run, written by the script.
 
 ```sh
 python3 measure/run.py

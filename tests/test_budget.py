@@ -37,13 +37,19 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(result["kept_ratio"], 70)
 
     def test_a_burst_overruns_the_window_until_cleanup(self):
-        # Measured on ClickHouse 26.12.1.1077, window 20, 60 inserts past it:
-        # the count sat at 60, 120 and 240 until the cleanup thread ran, then
-        # fell to exactly the window. results/measured.json records the run.
-        for views in (0, 1, 3):
-            self.assertEqual(peak_entries(1, views, True, 20, 60), (1 + views) * 60)
-            self.assertEqual(kept_entries(1, views, True, 20), (1 + views) * 20)
         self.assertEqual(peak_entries(1, 0, True, 1000, 400), 1000)
+        self.assertEqual(peak_entries(1, 6, True, 20, 5), 7 * 20)
+
+    def test_the_recorded_run_matches_the_model(self):
+        # results/measured.json is written by measure/run.py. If a re-run
+        # disagrees with the model, this fails instead of the README quietly
+        # citing a stale number.
+        measured = json.loads(Path("results/measured.json").read_text())
+        for case in measured["cases"]:
+            views = case["views"]
+            self.assertEqual(case["entries_before_cleanup"], peak_entries(1, views, True, case["window"], case["inserted"]))
+            self.assertEqual(case["entries_after_cleanup"], kept_entries(1, views, True, case["window"]))
+            self.assertTrue(case["capped_after_cleanup"])
 
     def test_rejects_bad_input(self):
         with self.assertRaises(ValueError):

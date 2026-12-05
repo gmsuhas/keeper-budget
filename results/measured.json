@@ -1,29 +1,36 @@
 {
   "clickhouse_version": "26.12.1.1077",
-  "date": "2026-12-04",
   "window": 20,
-  "inserted_past_window": 60,
+  "inserted": 70,
   "cleanup_wait_seconds": 45,
-  "note": "One embedded Keeper, one replica. Each insert is its own statement, so each is its own block. The count is read from system.zookeeper before and after the cleanup thread runs.",
   "cases": [
     {
       "views": 0,
-      "predicted_entries": 20,
-      "entries_before_cleanup": 60,
+      "window": 20,
+      "inserted": 70,
+      "predicted_steady": 20,
+      "predicted_before_cleanup": 70,
+      "entries_before_cleanup": 70,
       "entries_after_cleanup": 20,
       "capped_after_cleanup": true
     },
     {
       "views": 1,
-      "predicted_entries": 40,
-      "entries_before_cleanup": 120,
+      "window": 20,
+      "inserted": 70,
+      "predicted_steady": 40,
+      "predicted_before_cleanup": 140,
+      "entries_before_cleanup": 140,
       "entries_after_cleanup": 40,
       "capped_after_cleanup": true
     },
     {
       "views": 3,
-      "predicted_entries": 80,
-      "entries_before_cleanup": 240,
+      "window": 20,
+      "inserted": 70,
+      "predicted_steady": 80,
+      "predicted_before_cleanup": 280,
+      "entries_before_cleanup": 280,
       "entries_after_cleanup": 80,
       "capped_after_cleanup": true
     }

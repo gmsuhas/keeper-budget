@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from budget import WINDOW_NEW, kept_entries
+from budget import kept_entries
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = os.environ.get("CLICKHOUSE", str(Path.home() / ".aki/aki_workspace/attribute-promotion/clickhouse"))
@@ -85,12 +85,18 @@ def setup(port, views):
         query(port, f"CREATE MATERIALIZED VIEW m.mv{index} TO m.dst{index} AS SELECT * FROM m.src")
 
 
-def insert_blocks(port, count):
-    # One statement per row. A multi-row statement is one block and one hash,
-    # and async_insert deferred the flush, so neither shows the cap. Each
-    # statement is its own block.
-    for i in range(count):
-        query(port, f"INSERT INTO m.src VALUES ({i},{i})")
+def insert_blocks(port, count, start=0):
+    # One statement per row, because a multi-row statement is one block and
+    # one hash. One persistent connection: a fresh client process per
+    # statement is slow enough that the cleanup thread fires mid-burst and
+    # trims the directory before the count is read.
+    sql = "\n".join(f"INSERT INTO m.src VALUES ({start + i},{start + i});" for i in range(count))
+    result = subprocess.run(
+        [BINARY, "client", "--port", str(port), "--multiquery"],
+        input=sql, capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or result.stdout.strip())
 
 
 
@@ -122,22 +128,36 @@ def run_case(port, views):
     insert_blocks(port, WINDOW // 2)
     under = count_entries(port, views)
     # Three times the window. The count is not capped at insert time.
-    insert_blocks(port, WINDOW * 3)
+    insert_blocks(port, WINDOW * 3, start=WINDOW // 2)
     before_cleanup = count_entries(port, views)
     # The cleanup thread runs on cleanup_delay_period, 30s by default, and
     # only then trims each directory back to the window.
     time.sleep(CLEANUP_WAIT)
     after_cleanup = count_entries(port, views)
     predicted = kept_entries(1, views, True, WINDOW)
+    # Two passes: half a window, then three windows. Both land before the
+    # cleanup thread runs, so the pre-cleanup count is their sum, not the
+    # second pass alone.
+    inserted = WINDOW // 2 + WINDOW * 3
     return {
         "views": views,
         "window": WINDOW,
-        "predicted_entries": predicted,
+        "inserted": inserted,
+        "predicted_steady": predicted,
+        "predicted_before_cleanup": kept_entries(1, views, True, 1) * inserted,
         "entries_before_cleanup": sum(before_cleanup.values()),
         "entries_after_cleanup": sum(after_cleanup.values()),
         "capped_after_cleanup": sum(after_cleanup.values()) == predicted,
-        "per_path_after_cleanup": after_cleanup,
     }
+
+
+def query_version(binary):
+    result = subprocess.run([binary, "--version"], capture_output=True, text=True)
+    # "ClickHouse local version 26.12.1.1077 (official build)." -> "26.12.1.1077"
+    for token in (result.stdout + result.stderr).split():
+        if token[:1].isdigit() and token.count(".") >= 2:
+            return token
+    return "unknown"
 
 
 def main():
@@ -156,13 +176,20 @@ def main():
         except subprocess.TimeoutExpired:
             proc.kill()
         handle.close()
-    report = {"clickhouse": BINARY, "window_default": WINDOW_NEW, "cases": cases}
+    version = query_version(BINARY)
+    report = {
+        "clickhouse_version": version,
+        "window": WINDOW,
+        "inserted": WINDOW // 2 + WINDOW * 3,
+        "cleanup_wait_seconds": CLEANUP_WAIT,
+        "cases": cases,
+    }
     out = ROOT / "results" / "measured.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(report, indent=2))
     for case in cases:
-        print(f"views {case['views']}: predicted {case['predicted_entries']}, "
-              f"before cleanup {case['entries_before_cleanup']}, after cleanup {case['entries_after_cleanup']}")
+        print(f"views {case['views']}: predicted {case['predicted_before_cleanup']} -> {case['predicted_steady']}, "
+              f"measured {case['entries_before_cleanup']} -> {case['entries_after_cleanup']}")
 
 
 if __name__ == "__main__":

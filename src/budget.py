@@ -46,8 +46,12 @@ def kept_entries(tables, views, dedup_on_views, window):
     per partition. Dedup off for views means those views hold no hashes.
 
     The cap is not applied at insert time. Entries accumulate with no ceiling
-    until the cleanup thread runs, on cleanup_delay_period (30s by default),
-    and only then drop back to the window. See peak_entries for the overrun.
+    until the cleanup thread runs, and only then drop back to the window. The
+    thread waits cleanup_delay_period seconds between passes, 30 by default,
+    plus up to cleanup_delay_period_random_add (10) of jitter, and it backs
+    off toward max_cleanup_delay_period (300) when a pass removes little.
+    Those three defaults are from MergeTreeSettings.cpp, read 2026-12-04.
+    See peak_entries for the overrun.
     """
     if window < 0:
         raise ValueError("window cannot be negative")
