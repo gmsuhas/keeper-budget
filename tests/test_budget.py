@@ -6,7 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import json
 import unittest
 
-from budget import WINDOW_NEW, WINDOW_OLD, compare, destinations, kept_entries
+from budget import WINDOW_NEW, WINDOW_OLD, compare, destinations, kept_entries, peak_entries
 
 
 class BudgetTest(unittest.TestCase):
@@ -22,13 +22,10 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(kept_entries(1, 6, False, WINDOW_NEW), WINDOW_NEW)
         self.assertEqual(kept_entries(1, 6, True, WINDOW_NEW), 7 * WINDOW_NEW)
 
-    def test_partitions_multiply_the_window(self):
-        # The cleanup thread counts the window per partition, so a table
-        # written across 30 partitions holds 30 windows at once.
-        one = kept_entries(1, 0, False, WINDOW_NEW, partitions=1)
-        thirty = kept_entries(1, 0, False, WINDOW_NEW, partitions=30)
-        self.assertEqual(thirty, 30 * one)
-        self.assertEqual(thirty, 300_000)
+    def test_partitions_do_not_multiply_the_window(self):
+        # The cleanup thread lists one directory and keeps the newest `window`
+        # entries, so the cap is flat. The signature takes no partition count.
+        self.assertEqual(kept_entries(1, 0, False, WINDOW_NEW), WINDOW_NEW)
 
     def test_the_published_shape(self):
         # One table, six chained views, one partition: 1 destination becomes
@@ -39,11 +36,14 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(result["after"]["kept_entries"], 70_000)
         self.assertEqual(result["kept_ratio"], 70)
 
-    def test_partitions_apply_to_both_sides(self):
-        case = {"name": "daily", "tables": 1, "views": 6, "partitions": 30}
-        result = compare(case)
-        self.assertEqual(result["after"]["kept_entries"], 70_000 * 30)
-        self.assertEqual(result["kept_ratio"], 70)
+    def test_a_burst_overruns_the_window_until_cleanup(self):
+        # Measured on ClickHouse 26.12.1.1077, window 20, 60 inserts past it:
+        # the count sat at 60, 120 and 240 until the cleanup thread ran, then
+        # fell to exactly the window. results/measured.json records the run.
+        for views in (0, 1, 3):
+            self.assertEqual(peak_entries(1, views, True, 20, 60), (1 + views) * 60)
+            self.assertEqual(kept_entries(1, views, True, 20), (1 + views) * 20)
+        self.assertEqual(peak_entries(1, 0, True, 1000, 400), 1000)
 
     def test_rejects_bad_input(self):
         with self.assertRaises(ValueError):
@@ -51,7 +51,7 @@ class BudgetTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             kept_entries(1, 0, False, -1)
         with self.assertRaises(ValueError):
-            kept_entries(1, 0, False, 1000, partitions=0)
+            peak_entries(1, 0, True, 10, -1)
 
     def test_fixture_matches_the_source(self):
         spec = json.loads(Path("fixtures/cases.json").read_text())

@@ -24,15 +24,14 @@ def build():
 
 def render(report):
     lines = [f"dedup window {report['window_old']} -> {report['window_new']}", ""]
-    lines.append(f"{'case':<14}{'dest':>6}{'partitions':>12}{'kept before':>14}{'kept after':>14}{'x':>6}")
+    lines.append(f"{'case':<14}{'dest':>6}{'kept before':>14}{'kept after':>14}{'x':>6}")
     for row in report["rows"]:
         after = row["result"]["after"]
         before = row["result"]["before"]["kept_entries"]
         ratio = row["result"]["kept_ratio"]
         shown = "-" if ratio is None else f"{ratio:.0f}"
         lines.append(
-            f"{after['name']:<14}{after['destinations']:>6}{after['partitions']:>12}"
-            f"{before:>14}{after['kept_entries']:>14}{shown:>6}"
+            f"{after['name']:<14}{after['destinations']:>6}{before:>14}{after['kept_entries']:>14}{shown:>6}"
         )
     lines.append("")
     placement = report["placement"]

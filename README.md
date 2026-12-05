@@ -6,12 +6,14 @@ Keeper is a Raft log. Every write is appended on the leader and fsynced before i
 
 ## The model
 
-Each destination keeps one hash per insert. The cleanup thread drops the oldest once the count passes `replicated_deduplication_window`, and it counts that window per partition. A chained materialized view is another destination when dedup is on for views.
+Each destination keeps one hash per inserted block, in one `deduplication_hashes` directory. A block is one insert statement, however many rows it carries, so a thousand rows sent together leave one hash. The cleanup thread lists that directory and drops the oldest entries past `replicated_deduplication_window`. The cap is flat: writing across more partitions does not raise it, it only changes which inserts are still remembered. A chained materialized view is another destination when dedup is on for views.
+
+The cap is applied late. Nothing removes a hash at insert time, so a burst holds one entry per block per destination with no ceiling at all until the cleanup thread runs. That thread is scheduled on `cleanup_delay_period`, 30 seconds by default. The window is the steady state, not the peak.
 
 ```text
 destinations = tables                       (view dedup off)
              = tables + tables * views      (view dedup on)
-kept entries = destinations * window * partitions
+kept entries = destinations * window    (one hash per block)
 ```
 
 The defaults were read from the ClickHouse source on 2026-12-04:
@@ -29,10 +31,9 @@ The defaults were read from the ClickHouse source on 2026-12-04:
 | | Before 25.9 | Current default |
 | --- | ---: | ---: |
 | Destinations keeping a hash | 1 | 7 |
-| Entries kept, one partition | 1,000 | 70,000 |
-| Entries kept, 30 partitions | 30,000 | 2,100,000 |
+| Entries kept | 1,000 | 70,000 |
 
-That is 70x the entries. It matches the incident published in April 2026, where a 25.4 to 26.2 upgrade took a three-node cluster to a Keeper with 1.1 million znodes and 2.8 second max latency. The fix was `deduplicate_insert = backward_compatible_choice`, view dedup off, and the window back to 1,000. The partition term is the one that hides: the same pipeline across 30 daily partitions holds 2.1 million entries, past the point where that cluster was already unstable.
+That is 70x the entries. It matches the incident published in April 2026, where a 25.4 to 26.2 upgrade took a three-node cluster to a Keeper with 1.1 million znodes and 2.8 second max latency. The fix was `deduplicate_insert = backward_compatible_choice`, view dedup off, and the window back to 1,000. The entry count only grows past one window by adding destinations, not by adding partitions.
 
 ## The ceiling
 
@@ -44,6 +45,24 @@ Two ensembles commit on two leaders, so their caps add, but only for work that c
 
 `src/agent.py` produces that plan. It returns one of three answers: keep, split, or unplaceable. Unplaceable means one workload already holds more entries than a single ensemble can, which no number of ensembles fixes. The agent does not connect to a Keeper and cannot apply the plan. Repointing metadata and cutting over corrupts replication state if it lands wrong, so a person does that part.
 
+## Measured
+
+`measure/run.py` starts one ClickHouse server with an embedded Keeper, inserts one block per statement, and counts the children of every `deduplication_hashes` directory. Run against ClickHouse 26.12.1.1077 on 2026-12-04, with the window set to 20 and 60 inserts past it:
+
+| Views | Predicted | Held before cleanup | Held after cleanup |
+| --- | ---: | ---: | ---: |
+| 0 | 20 | 60 | 20 |
+| 1 | 40 | 120 | 40 |
+| 3 | 80 | 240 | 80 |
+
+The steady state matches the model exactly: one window per destination. Before the cleanup thread ran, the count was one entry per insert, three times the window, with nothing capping it. The overrun lasted until cleanup caught up, about 30 seconds later. `results/measured.json` is that run.
+
+```sh
+python3 measure/run.py
+```
+
+It needs a ClickHouse binary and takes a few minutes, because it waits for the cleanup thread. `CLICKHOUSE=/path/to/clickhouse` overrides the default location.
+
 ## Run
 
 ```sh
@@ -51,8 +70,8 @@ python3 -m unittest discover -s tests
 python3 src/report.py
 ```
 
-No ClickHouse binary is needed. The model is arithmetic over the published defaults and the stated cap.
+Neither needs a ClickHouse binary. The model is arithmetic over the published defaults and the stated cap.
 
 ## What this does not do
 
-It does not measure a running Keeper. The entry count covers dedup hashes only, not the replication log, block numbers, or queue offsets, which add entries of their own. The 500,000 cap is stated, not measured. The placement packs workloads; it does not move them.
+The measurement covers dedup hashes only, not the replication log, block numbers, or queue offsets, which add entries of their own. It is one replica and one embedded Keeper, so it says nothing about how long cleanup takes when the leader is already busy. The 500,000 cap is stated, not measured. The placement packs workloads; it does not move them.

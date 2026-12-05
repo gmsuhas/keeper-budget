@@ -1,0 +1,55 @@
+<clickhouse>
+    <logger>
+        <level>information</level>
+        <console>true</console>
+    </logger>
+    <path>/var/lib/clickhouse/</path>
+    <tmp_path>/tmp/clickhouse/</tmp_path>
+
+    <listen_host>127.0.0.1</listen_host>
+    <tcp_port>0</tcp_port>
+    <http_port>0</http_port>
+    <interserver_http_port>INTERSERVER_PORT</interserver_http_port>
+
+    <users>
+        <default>
+            <password></password>
+            <networks><ip>::/0</ip></networks>
+            <profile>default</profile>
+            <quota>default</quota>
+        </default>
+    </users>
+    <profiles><default></default></profiles>
+    <quotas><default></default></quotas>
+
+    <zookeeper>
+        <node>
+            <host>127.0.0.1</host>
+            <port>KEEPER_PORT</port>
+        </node>
+    </zookeeper>
+
+    <keeper_server>
+        <tcp_port>KEEPER_PORT</tcp_port>
+        <server_id>1</server_id>
+        <log_storage_path>/var/lib/clickhouse/keeper/log</log_storage_path>
+        <snapshot_storage_path>/var/lib/clickhouse/keeper/snapshots</snapshot_storage_path>
+        <coordination_settings>
+            <operation_timeout_ms>10000</operation_timeout_ms>
+            <session_timeout_ms>30000</session_timeout_ms>
+            <raft_logs_level>warning</raft_logs_level>
+        </coordination_settings>
+        <raft_configuration>
+            <server>
+                <id>1</id>
+                <hostname>127.0.0.1</hostname>
+                <port>RAFT_PORT</port>
+            </server>
+        </raft_configuration>
+    </keeper_server>
+    <macros>
+        <shard>s1</shard>
+        <replica>r1</replica>
+    </macros>
+</clickhouse>
+

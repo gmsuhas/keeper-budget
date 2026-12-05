@@ -6,10 +6,12 @@ part into a single batch and sends it with one multi() call, annotated
 overstates the load, because the leader commits the batch once.
 
 What grows in Keeper is the dedup record. Each destination keeps one hash per
-insert, and the cleanup thread drops the oldest once the count passes
+insert, in a single deduplication_hashes directory. The cleanup thread lists
+that directory and drops the oldest entries once the count passes
 replicated_deduplication_window or the age passes
-replicated_deduplication_window_seconds. The window is counted per partition,
-so a table written across many partitions keeps that many windows at once.
+replicated_deduplication_window_seconds. The window is one cap for the whole
+directory, not one per partition: writing across more partitions does not
+raise the number of hashes kept, it only changes which inserts are remembered.
 
 The defaults were read from the ClickHouse source on 2026-12-04.
 replicated_deduplication_window moved from 1000 to 10000 in 25.9.
@@ -22,7 +24,10 @@ WINDOW_NEW = 10000
 
 
 def destinations(tables, views, dedup_on_views):
-    """How many replicated tables receive a hash for one insert."""
+    """How many replicated tables receive a hash for one inserted block.
+
+    A block is one insert statement. The number of rows in it does not matter.
+    """
     if tables < 1:
         raise ValueError("tables must be at least 1")
     if views < 0:
@@ -32,28 +37,42 @@ def destinations(tables, views, dedup_on_views):
     return tables
 
 
-def kept_entries(tables, views, dedup_on_views, window, partitions=1):
-    """Dedup hashes held at steady state.
+def kept_entries(tables, views, dedup_on_views, window):
+    """Dedup hashes held at steady state, once cleanup has run.
 
-    One hash per insert per destination, capped at `window` per partition.
-    Dedup off for views means those views hold no hashes.
+    One hash per inserted block per destination, capped at `window` for the
+    whole destination. A block is one insert statement, however many rows it
+    carries: a thousand rows in one statement leave one hash. The cap is not
+    per partition. Dedup off for views means those views hold no hashes.
+
+    The cap is not applied at insert time. Entries accumulate with no ceiling
+    until the cleanup thread runs, on cleanup_delay_period (30s by default),
+    and only then drop back to the window. See peak_entries for the overrun.
     """
     if window < 0:
         raise ValueError("window cannot be negative")
-    if partitions < 1:
-        raise ValueError("partitions must be at least 1")
-    return destinations(tables, views, dedup_on_views) * window * partitions
+    return destinations(tables, views, dedup_on_views) * window
+
+
+def peak_entries(tables, views, dedup_on_views, window, inserted):
+    """Hashes held before the cleanup thread catches up.
+
+    Each inserted block adds one hash per destination and nothing removes it
+    until cleanup runs. A burst past the window is held in full for that long.
+    Once cleanup runs the count falls back to kept_entries.
+    """
+    if inserted < 0:
+        raise ValueError("inserted cannot be negative")
+    return destinations(tables, views, dedup_on_views) * max(window, inserted)
 
 
 def steady(case, dedup_on_views, window):
     tables = case["tables"]
     views = case["views"]
-    partitions = case.get("partitions", 1)
     return {
         "name": case["name"],
         "destinations": destinations(tables, views, dedup_on_views),
-        "partitions": partitions,
-        "kept_entries": kept_entries(tables, views, dedup_on_views, window, partitions),
+        "kept_entries": kept_entries(tables, views, dedup_on_views, window),
     }
 
 
