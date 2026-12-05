@@ -2,7 +2,7 @@
   "clickhouse_version": "26.12.1.1077",
   "window": 20,
   "inserted": 70,
-  "cleanup_wait_seconds": 45,
+  "cleanup_wait_seconds": 90,
   "cases": [
     {
       "views": 0,
